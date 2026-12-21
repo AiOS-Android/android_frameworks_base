@@ -116,8 +116,7 @@ public class NotificationBackgroundView extends View {
             mBackground.setCallback(null);
             unscheduleDrawable(mBackground);
         }
-        mBackground = background;
-        mBackground.mutate();
+        mBackground = background != null ? background.mutate() : null;
         if (mBackground != null) {
             mBackground.setCallback(this);
             setTint(mTintColor);
@@ -135,10 +134,12 @@ public class NotificationBackgroundView extends View {
     }
 
     public void setTint(int tintColor) {
-        if (tintColor != 0) {
-            mBackground.setColorFilter(tintColor, PorterDuff.Mode.SRC_ATOP);
-        } else {
-            mBackground.clearColorFilter();
+        if (mBackground != null) {
+            if (tintColor != 0) {
+                mBackground.setColorFilter(tintColor, PorterDuff.Mode.SRC_ATOP);
+            } else {
+                mBackground.clearColorFilter();
+            }
         }
         mTintColor = tintColor;
         invalidate();

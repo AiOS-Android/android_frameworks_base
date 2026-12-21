@@ -166,8 +166,8 @@
     <color name="magnification_drag_handle_color">#B3000000</color>
 
     <!-- Volume dialog colors -->
-    <color name="volume_dialog_background_color">@android:color/transparent</color>
-    <color name="volume_dialog_background_color_above_blur">@android:color/transparent</color>
+    <color name="volume_dialog_background_color">#E6F4F6FA</color>
+    <color name="volume_dialog_background_color_above_blur">#AEF4F6FA</color>
 
     <!-- media -->
     <color name="media_seamless_border">?android:attr/colorAccent</color>
@@ -205,6 +205,7 @@
     <color name="wallet_card_border">#33FFFFFF</color>
 
     <color name="people_tile_background">@android:color/system_accent2_50</color>
+    <color name="aios_notification_surface_color">@android:color/system_accent2_50</color>
 
     <!-- Internet Dialog -->
     <!-- Material next state on color-->

@@ -1217,7 +1217,12 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
     public void onDensityOrFontScaleChanged() {
         super.onDensityOrFontScaleChanged();
         initDimens();
-        initBackground();
+        updateBackgroundColors();
+        if (mChildrenContainer != null) {
+            for (ExpandableNotificationRow child : mChildrenContainer.getAttachedChildren()) {
+                child.updateBackgroundColors();
+            }
+        }
         reInflateViews();
     }
 
@@ -1268,6 +1273,7 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
 
     public void onUiModeChanged() {
         mUpdateBackgroundOnUpdate = true;
+        updateBackgroundColors();
         reInflateViews();
         if (mChildrenContainer != null) {
             for (ExpandableNotificationRow child : mChildrenContainer.getAttachedChildren()) {

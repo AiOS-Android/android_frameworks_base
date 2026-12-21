@@ -145,8 +145,7 @@ public abstract class ActivatableNotificationView extends ExpandableOutlineView 
     }
 
     private void updateColors() {
-        mNormalColor = Utils.getColorAttrDefaultColor(mContext,
-                com.android.internal.R.attr.colorSurface);
+        mNormalColor = mContext.getColor(R.color.aios_notification_surface_color);
         mTintedRippleColor = mContext.getColor(
                 R.color.notification_ripple_tinted_color);
         mNormalRippleColor = mContext.getColor(
@@ -158,8 +157,36 @@ public abstract class ActivatableNotificationView extends ExpandableOutlineView 
      */
     public void updateBackgroundColors() {
         updateColors();
+        mOverrideTint = NO_COLOR;
+        mOverrideAmount = 0.0f;
+        mCurrentBackgroundTint = NO_COLOR;
+        if (mBackgroundNormal != null) {
+            mBackgroundNormal.setTint(0);
+        }
         initBackground();
         updateBackgroundTint();
+    }
+
+    protected void syncNormalColorIfNeeded() {
+        if (mBackgroundNormal == null) {
+            return;
+        }
+        final int latestNormalColor = mContext.getColor(R.color.aios_notification_surface_color);
+        if (latestNormalColor != mNormalColor) {
+            updateBackgroundColors();
+        }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        syncNormalColorIfNeeded();
+    }
+
+    @Override
+    protected void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        syncNormalColorIfNeeded();
     }
 
     @Override
