@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aios_smart_tips_channel_name">AiOS Smart Tips</string>
+    <string name="aios_smart_tips_channel_desc">Contextual one-time system tips</string>
+    <string name="aios_tip_action_dont_show">Don\'t show again</string>
+
+    <string name="aios_tip_gcam_photos_title">Install Google Photos to prevent camera freezes</string>
+    <string name="aios_tip_gcam_photos_body">Google Camera (or a similar mod) was detected without Google Photos installed. Tapping the photo preview may freeze the camera. Tap this notification to open Google Photos in the Play Store.</string>
+
+    <string name="aios_tip_gemini_title">Hold power button 1s for Gemini</string>
+    <string name="aios_tip_gemini_body">Gemini is installed on your device. Tap this notification to set up holding the power button for 1 second to summon Gemini.</string>
+    <string name="aios_tip_gemini_action_set_default">Set as default</string>
+    <string name="aios_tip_gemini_set_success_toast">Hold power button 1s for Gemini enabled</string>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aios_smart_tips_channel_name">艾OS 智能提示</string>
+    <string name="aios_smart_tips_channel_desc">系统场景智能引导提示</string>
+    <string name="aios_tip_action_dont_show">不再提示</string>
+
+    <string name="aios_tip_gcam_photos_title">建议安装 Google 相册以防相机卡死</string>
+    <string name="aios_tip_gcam_photos_body">检测到您正在使用谷歌相机（或类似物），但手机内未安装 Google 相册，在点击预览图片时，可能会导致相机卡死。若避免此问题，您可以点击此消息跳转至 Play 商店的 Google 相册安装页。</string>
+
+    <string name="aios_tip_gemini_title">长按电源键1秒呼出Gemini</string>
+    <string name="aios_tip_gemini_body">检测到手机内安装了Gemini，点击此消息可设置“长按电源键1秒呼出Gemini”</string>
+    <string name="aios_tip_gemini_action_set_default">一键设为默认</string>
+    <string name="aios_tip_gemini_set_success_toast">已开启长按电源键 1 秒呼出 Gemini</string>
+</resources>

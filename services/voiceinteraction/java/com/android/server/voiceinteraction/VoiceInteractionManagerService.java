@@ -215,6 +215,17 @@ public class VoiceInteractionManagerService extends SystemService {
     }
 
     @Override
+    public void onUserUnlocked(@NonNull TargetUser user) {
+        if (DEBUG_USER) Slog.d(TAG, "onUserUnlocked(" + user + ")");
+
+        final int userId = user.getUserIdentifier();
+        mServiceStub.initForUser(userId);
+        mServiceStub.switchImplementationIfNeeded(false);
+        FgThread.getHandler().postDelayed(() ->
+                mServiceStub.ensureActiveServiceBoundIfNeeded(userId), 1500L);
+    }
+
+    @Override
     public void onUserSwitching(@Nullable TargetUser from, @NonNull TargetUser to) {
         if (DEBUG_USER) Slog.d(TAG, "onSwitchUser(" + from + " > " + to + ")");
 
@@ -604,6 +615,87 @@ public class VoiceInteractionManagerService extends SystemService {
                     switchImplementationIfNeededLocked(false);
                 }
             });
+        }
+
+        private static final long REBIND_MIN_INTERVAL_MS = 2000L;
+        private static final int MAX_CONSECUTIVE_REBINDS = 3;
+        private long mLastRebindTimestampMs = 0L;
+        private int mConsecutiveRebindCount = 0;
+
+        void resetRebindBackoffLocked() {
+            mConsecutiveRebindCount = 0;
+        }
+
+        void ensureActiveServiceBoundIfNeeded(int userId) {
+            synchronized (this) {
+                if (mSafeMode || !mCurUserSupported || userId != mCurUser) {
+                    return;
+                }
+                if (mImpl != null && mImpl.mBound && mImpl.mService != null) {
+                    return;
+                }
+                if (hasValidConfiguredInteractorLocked(mCurUser)) {
+                    Slog.i(TAG, "User unlocked: active voice interaction service not bound, "
+                            + "forcing rebind for user " + mCurUser);
+                    switchImplementationIfNeededLocked(true);
+                }
+            }
+        }
+
+        void scheduleRebindLocked(int userId, ComponentName component) {
+            if (mSafeMode || !mCurUserSupported || userId != mCurUser) {
+                return;
+            }
+            if (mConsecutiveRebindCount >= MAX_CONSECUTIVE_REBINDS) {
+                Slog.w(TAG, "Skipping auto-rebind for " + component + ": retry limit reached");
+                return;
+            }
+            final long now = android.os.SystemClock.uptimeMillis();
+            final long delayMs = Math.max(500L,
+                    REBIND_MIN_INTERVAL_MS - (now - mLastRebindTimestampMs));
+            mLastRebindTimestampMs = now + delayMs;
+            mConsecutiveRebindCount++;
+            FgThread.getHandler().postDelayed(() -> {
+                synchronized (this) {
+                    if (mSafeMode || !mCurUserSupported || userId != mCurUser) {
+                        return;
+                    }
+                    if (mImpl != null && mImpl.mBound && mImpl.mService != null) {
+                        return;
+                    }
+                    if (hasValidConfiguredInteractorLocked(mCurUser)) {
+                        Slog.i(TAG, "Auto-rebinding voice interaction service " + component
+                                + " (attempt " + mConsecutiveRebindCount + ")");
+                        switchImplementationIfNeededLocked(true);
+                    }
+                }
+            }, delayMs);
+        }
+
+        private boolean hasValidConfiguredInteractorLocked(int userId) {
+            ComponentName interactor = getCurInteractor(userId);
+            if (interactor == null) {
+                ComponentName assistant = getCurAssistant(userId);
+                if (assistant != null) {
+                    try {
+                        VoiceInteractionServiceInfo info = new VoiceInteractionServiceInfo(
+                                mContext.getPackageManager(), assistant, userId);
+                        if (info.getParseError() == null) {
+                            setCurInteractor(assistant, userId);
+                            interactor = assistant;
+                        }
+                    } catch (PackageManager.NameNotFoundException ignored) {
+                    }
+                }
+            }
+            if (interactor == null) {
+                return false;
+            }
+            try {
+                return AppGlobals.getPackageManager().getServiceInfo(interactor, 0, userId) != null;
+            } catch (RemoteException e) {
+                return false;
+            }
         }
 
         void switchImplementationIfNeeded(boolean force) {
@@ -1621,6 +1713,16 @@ public class VoiceInteractionManagerService extends SystemService {
         @Override
         public ComponentName getActiveServiceComponentName() {
             synchronized (this) {
+                if (mImpl == null && !mSafeMode && mCurUserSupported) {
+                    final long caller = Binder.clearCallingIdentity();
+                    try {
+                        if (hasValidConfiguredInteractorLocked(mCurUser)) {
+                            switchImplementationIfNeededLocked(false);
+                        }
+                    } finally {
+                        Binder.restoreCallingIdentity(caller);
+                    }
+                }
                 return mImpl != null ? mImpl.mComponent : null;
             }
         }
@@ -1632,24 +1734,40 @@ public class VoiceInteractionManagerService extends SystemService {
             if (DEBUG_USER) Slog.d(TAG, "showSessionForActiveService()");
 
             synchronized (this) {
-                if (mImpl == null) {
-                    Slog.w(TAG, "showSessionForActiveService without running voice interaction"
-                            + "service");
-                    return false;
-                }
                 if (mTemporarilyDisabled) {
                     Slog.i(TAG, "showSessionForActiveService(): ignored while temporarily "
                             + "disabled");
                     return false;
                 }
 
+                final int fullFlags = sourceFlags
+                        | VoiceInteractionSession.SHOW_WITH_ASSIST
+                        | VoiceInteractionSession.SHOW_WITH_SCREENSHOT;
                 final long caller = Binder.clearCallingIdentity();
                 try {
-                    return mImpl.showSessionLocked(args,
-                            sourceFlags
-                                    | VoiceInteractionSession.SHOW_WITH_ASSIST
-                                    | VoiceInteractionSession.SHOW_WITH_SCREENSHOT,
-                            showCallback, activityToken);
+                    if (mImpl == null || !mImpl.mBound || mImpl.mService == null) {
+                        if (mImpl == null || !mImpl.mBound) {
+                            if (!hasValidConfiguredInteractorLocked(mCurUser)) {
+                                Slog.w(TAG, "showSessionForActiveService without running voice "
+                                        + "interaction service");
+                                return false;
+                            }
+                            Slog.i(TAG, "showSessionForActiveService: rebinding voice interaction "
+                                    + "service before showing session");
+                            switchImplementationIfNeededLocked(true);
+                        }
+                        if (mImpl == null || !mImpl.mBound) {
+                            Slog.w(TAG, "showSessionForActiveService failed to bind voice "
+                                    + "interaction service");
+                            return false;
+                        }
+                        if (mImpl.mService == null) {
+                            mImpl.setPendingShowSessionLocked(
+                                    args, fullFlags, showCallback, activityToken);
+                            return true;
+                        }
+                    }
+                    return mImpl.showSessionLocked(args, fullFlags, showCallback, activityToken);
                 } finally {
                     Binder.restoreCallingIdentity(caller);
                 }

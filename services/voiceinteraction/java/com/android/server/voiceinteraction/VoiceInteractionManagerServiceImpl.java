@@ -124,18 +124,66 @@ class VoiceInteractionManagerServiceImpl implements VoiceInteractionSessionConne
         }
     };
 
+    private static final long PENDING_SHOW_SESSION_TIMEOUT_MS = 4000L;
+    private Bundle mPendingShowArgs;
+    private int mPendingShowFlags;
+    private IVoiceInteractionSessionShowCallback mPendingShowCallback;
+    private IBinder mPendingShowActivityToken;
+    private long mPendingShowTimestampMs;
+
+    void setPendingShowSessionLocked(Bundle args, int flags,
+            IVoiceInteractionSessionShowCallback showCallback, IBinder activityToken) {
+        mPendingShowArgs = args != null ? new Bundle(args) : null;
+        mPendingShowFlags = flags;
+        mPendingShowCallback = showCallback;
+        mPendingShowActivityToken = activityToken;
+        mPendingShowTimestampMs = android.os.SystemClock.uptimeMillis();
+    }
+
+    void clearPendingShowSessionLocked() {
+        mPendingShowArgs = null;
+        mPendingShowFlags = 0;
+        mPendingShowCallback = null;
+        mPendingShowActivityToken = null;
+        mPendingShowTimestampMs = 0L;
+    }
+
     final ServiceConnection mConnection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
             if (DEBUG) {
                 Slog.d(TAG, "onServiceConnected to " + name + " for user(" + mUser + ")");
             }
+            final Bundle pendingArgs;
+            final int pendingFlags;
+            final IVoiceInteractionSessionShowCallback pendingCallback;
+            final IBinder pendingToken;
+            final boolean hasPending;
             synchronized (mServiceStub) {
                 mService = IVoiceInteractionService.Stub.asInterface(service);
+                mServiceStub.resetRebindBackoffLocked();
                 try {
                     mService.ready();
                 } catch (RemoteException e) {
                 }
+                final long now = android.os.SystemClock.uptimeMillis();
+                hasPending = mPendingShowTimestampMs > 0L
+                        && (now - mPendingShowTimestampMs) <= PENDING_SHOW_SESSION_TIMEOUT_MS;
+                pendingArgs = mPendingShowArgs;
+                pendingFlags = mPendingShowFlags;
+                pendingCallback = mPendingShowCallback;
+                pendingToken = mPendingShowActivityToken;
+                clearPendingShowSessionLocked();
+            }
+            if (hasPending) {
+                mHandler.post(() -> {
+                    synchronized (mServiceStub) {
+                        if (mService != null && mBound) {
+                            showSessionLocked(pendingArgs, pendingFlags,
+                                    pendingCallback, pendingToken);
+                        }
+                    }
+                });
             }
         }
 
@@ -147,6 +195,17 @@ class VoiceInteractionManagerServiceImpl implements VoiceInteractionSessionConne
             synchronized (mServiceStub) {
                 mService = null;
                 resetHotwordDetectionConnectionLocked();
+            }
+        }
+
+        @Override
+        public void onBindingDied(ComponentName name) {
+            Slog.w(TAG, "onBindingDied for voice interaction service " + name);
+            synchronized (mServiceStub) {
+                mService = null;
+                mBound = false;
+                resetHotwordDetectionConnectionLocked();
+                mServiceStub.scheduleRebindLocked(mUser, mComponent);
             }
         }
     };
@@ -731,6 +790,7 @@ class VoiceInteractionManagerServiceImpl implements VoiceInteractionSessionConne
     }
 
     void shutdownLocked() {
+        clearPendingShowSessionLocked();
         // If there is an active session, cancel it to allow it to clean up its window and other
         // state.
         if (mActiveSession != null) {

@@ -26,6 +26,7 @@ import com.android.systemui.biometrics.AuthController;
 import com.android.systemui.globalactions.GlobalActionsComponent;
 import com.android.systemui.keyguard.KeyguardViewMediator;
 import com.android.systemui.keyguard.dagger.KeyguardModule;
+import com.android.systemui.aios.AiosSmartTipsController;
 import com.android.systemui.media.systemsounds.HomeSoundEffectController;
 import com.android.systemui.power.PowerUI;
 import com.android.systemui.privacy.television.TvOngoingPrivacyChip;
@@ -184,4 +185,10 @@ public abstract class SystemUIBinder {
     @IntoMap
     @ClassKey(HomeSoundEffectController.class)
     public abstract SystemUI bindHomeSoundEffectController(HomeSoundEffectController sysui);
+
+    /** Inject into AiosSmartTipsController. */
+    @Binds
+    @IntoMap
+    @ClassKey(AiosSmartTipsController.class)
+    public abstract SystemUI bindAiosSmartTipsController(AiosSmartTipsController sysui);
 }
