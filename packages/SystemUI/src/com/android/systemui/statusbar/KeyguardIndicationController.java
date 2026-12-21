@@ -799,6 +799,32 @@ public class KeyguardIndicationController {
                 });
     }
 
+
+    private String readChargingProtocol() {
+        String[] paths = {
+            "/sys/class/power_supply/usb/real_type",
+            "/sys/class/power_supply/usb/type"
+        };
+        for (String path : paths) {
+            try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(path))) {
+                String raw = br.readLine();
+                if (raw == null) continue;
+                raw = raw.trim().toUpperCase();
+                if (raw.contains("PD_PPS")) return "PPS";
+                if (raw.contains("USB_PD") || raw.equals("PD")) return "PD";
+                if (raw.contains("HVDCP_3P5")) return "QC3.0+";
+                if (raw.contains("HVDCP_3")) return "QC3.0";
+                if (raw.contains("HVDCP")) return "QC2.0";
+                if (raw.contains("USB_DCP") || raw.equals("DCP")) return "DCP";
+                if (raw.contains("USB_CDP") || raw.equals("CDP")) return "CDP";
+                if (raw.contains("USB_FLOAT")) return "FLOAT";
+                if (raw.equals("USB") || raw.contains("SDP")) return "USB";
+            } catch (Exception ignored) {
+            }
+        }
+        return "";
+    }
+
     protected String computePowerIndication() {
         int chargingId;
         if (mBatteryOverheated) {
@@ -857,8 +883,13 @@ public class KeyguardIndicationController {
         boolean showbatteryInfo = Settings.System.getIntForUser(mContext.getContentResolver(),
             Settings.System.LOCKSCREEN_BATTERY_INFO, 1, UserHandle.USER_CURRENT) == 1;
          if (showbatteryInfo) {
+            String proto = readChargingProtocol();
+            if (!proto.isEmpty()) {
+                batteryInfo = proto;
+            }
             if (mChargingCurrent > 0) {
-                batteryInfo = batteryInfo + (mChargingCurrent / mCurrentDivider) + "mA";
+                batteryInfo = (batteryInfo.isEmpty() ? "" : batteryInfo + " · ") +
+                        (mChargingCurrent / mCurrentDivider) + "mA";
             }
             if (mChargingWattage > 0) {
                 batteryInfo = (batteryInfo == "" ? "" : batteryInfo + " · ") +

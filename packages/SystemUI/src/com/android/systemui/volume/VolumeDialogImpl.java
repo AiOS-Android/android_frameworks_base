@@ -496,6 +496,7 @@ public class VolumeDialogImpl implements VolumeDialog,
 
         mDialog.setContentView(R.layout.volume_dialog);
         mDialogView = mDialog.findViewById(R.id.volume_dialog);
+        applyAiosVolumeStyle();
         mDialogView.setAlpha(0);
         mDialogView.setLayoutDirection(
                 mVolumePanelOnLeft ? LAYOUT_DIRECTION_LTR : LAYOUT_DIRECTION_RTL);
@@ -1721,6 +1722,7 @@ public class VolumeDialogImpl implements VolumeDialog,
     }
 
     private void updateRowsH(final VolumeRow activeRow) {
+        applyAiosVolumeStyle();
         updateRowsH(activeRow, false);
     }
 
@@ -2810,6 +2812,22 @@ public class VolumeDialogImpl implements VolumeDialog,
                         .translationX(getTranslationInDrawerForRingerMode(mClickedRingerMode))
                         .start();
             }
+        }
+    }
+
+    private void applyAiosVolumeStyle() {
+        if (mDialogView == null || mContext == null) return;
+        int style = android.provider.Settings.System.getIntForUser(
+                mContext.getContentResolver(), "aios_volume_panel_style", 0,
+                android.os.UserHandle.USER_CURRENT);
+        float scaleX = (style == 1) ? 0.80f : (style == 2 ? 1.18f : 1.0f);
+        for (VolumeRow row : mRows) {
+            if (row != null && row.slider != null) {
+                row.slider.setScaleX(scaleX);
+            }
+        }
+        if (mDialogView != null) {
+            mDialogView.setElevation(style == 3 ? 16f : 0f);
         }
     }
 }
