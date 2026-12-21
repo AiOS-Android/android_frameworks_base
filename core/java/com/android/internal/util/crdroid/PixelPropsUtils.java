@@ -228,7 +228,7 @@ public class PixelPropsUtils {
                 return;
             } else if (packageName.equals("com.android.vending")) {
                 sIsFinsky = true;
-                return;
+                propsToChange.putAll(propsToChangePixel7Pro);
             } else {
                 if (Arrays.asList(packagesToChangePixel7Pro).contains(packageName)) {
                     propsToChange.putAll(propsToChangePixel7Pro);
@@ -255,14 +255,7 @@ public class PixelPropsUtils {
                 final String processName = Application.getProcessName();
                 if (processName.equals("com.google.android.gms.unstable")) {
                     sIsGms = true;
-                    // Alter build parameters to Nexus 6P for avoiding hardware attestation enforcement
-                    setPropValue("BRAND", "Xiaomi");
-                    setPropValue("MANUFACTURER", "Xiaomi");
-                    setPropValue("DEVICE", "ferrari");
-                    setPropValue("FINGERPRINT", "Xiaomi/ferrari/ferrari:5.0.2/LRX22G/V6.4.10.0.LXIMICB:user/release-keys");
-                    setPropValue("MODEL", "Mi 4i");
-                    setPropValue("PRODUCT", "ferrari");
-                    setVersionFieldString("SECURITY_PATCH", "2019-08-05");
+                    // Keep real device identity instead of Mi 4i
                 }
                 return;
             }

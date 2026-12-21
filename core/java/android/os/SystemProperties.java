@@ -144,8 +144,52 @@ public class SystemProperties {
      */
     @NonNull
     @SystemApi
+    private static volatile boolean sAiosSpoofMiui = false;
+
+    /** @hide */
+    public static void initAiosMiPushSpoof(android.content.Context context, String packageName) {
+        if (context == null || packageName == null || packageName.isEmpty()) return;
+        if ("android".equals(packageName)
+                || "com.android.systemui".equals(packageName)
+                || "com.android.settings".equals(packageName)
+                || "com.android.providers.settings".equals(packageName)) {
+            return;
+        }
+        try {
+            String list = android.provider.Settings.Global.getString(
+                    context.getContentResolver(), "aios_mipush_packages");
+            if (list != null && !list.isEmpty()) {
+                for (String pkg : list.split(",")) {
+                    if (packageName.equals(pkg.trim())) {
+                        sAiosSpoofMiui = true;
+                        return;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String getAiosMiuiSpoofValue(String key) {
+        if (!sAiosSpoofMiui || key == null) return null;
+        switch (key) {
+            case "ro.miui.ui.version.name":
+                return "V125";
+            case "ro.miui.ui.version.code":
+                return "11";
+            case "ro.miui.version.code_time":
+                return "1618848000";
+            case "ro.miui.internal.storage":
+                return "/sdcard/";
+            default:
+                return null;
+        }
+    }
+
     public static String get(@NonNull String key) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        String spoof = getAiosMiuiSpoofValue(key);
+        if (spoof != null) return spoof;
         return native_get(key);
     }
 
@@ -162,6 +206,8 @@ public class SystemProperties {
     @SystemApi
     public static String get(@NonNull String key, @Nullable String def) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        String spoof = getAiosMiuiSpoofValue(key);
+        if (spoof != null) return spoof;
         return native_get(key, def);
     }
 

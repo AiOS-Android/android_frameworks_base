@@ -17397,7 +17397,7 @@ public class ActivityManagerService extends IActivityManager.Stub
 
         private void update() {
             mIsSwipeToScrenshotEnabled = Settings.System.getIntForUser(mContext.getContentResolver(),
-                    Settings.System.THREE_FINGER_GESTURE, 0, UserHandle.USER_CURRENT) == 1;
+                    Settings.System.THREE_FINGER_GESTURE, 1, UserHandle.USER_CURRENT) == 1;
         }
 
         public void onChange(boolean selfChange) {
