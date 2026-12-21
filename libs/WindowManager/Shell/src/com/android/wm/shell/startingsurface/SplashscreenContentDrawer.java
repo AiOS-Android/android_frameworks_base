@@ -110,6 +110,13 @@ public class SplashscreenContentDrawer {
     @VisibleForTesting
     final ColorCache mColorCache;
 
+    private static final String AIOS_LAUNCHER_PKG = "com.android.launcher3";
+    private volatile boolean mAiosSplashThemedIcons = true;
+    private volatile boolean mAiosLauncherThemedIcons = true;
+    private int mAiosLastNightMode;
+    private Context mAiosLauncherContext;
+    private java.util.Map<String, Integer> mAiosThemedIconMap;
+
     SplashscreenContentDrawer(Context context, IconProvider iconProvider, TransactionPool pool) {
         mContext = context;
         mIconProvider = iconProvider;
@@ -123,6 +130,120 @@ public class SplashscreenContentDrawer {
         shellSplashscreenWorkerThread.start();
         mSplashscreenWorkerHandler = shellSplashscreenWorkerThread.getThreadHandler();
         mColorCache = new ColorCache(mContext, mSplashscreenWorkerHandler);
+        mAiosLastNightMode = mContext.getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        aiosInitThemedSplashObservers();
+    }
+
+    private void aiosInitThemedSplashObservers() {
+        aiosRefreshThemedSplashFlags();
+        try {
+            android.database.ContentObserver observer =
+                    new android.database.ContentObserver(mSplashscreenWorkerHandler) {
+                        @Override
+                        public void onChange(boolean selfChange) {
+                            aiosRefreshThemedSplashFlags();
+                            mColorCache.clear();
+                        }
+                    };
+            android.content.ContentResolver cr = mContext.getContentResolver();
+            cr.registerContentObserver(
+                    android.provider.Settings.Secure.getUriFor("aios_splash_themed_icons"),
+                    false, observer, UserHandle.USER_ALL);
+            cr.registerContentObserver(
+                    android.provider.Settings.Secure.getUriFor("aios_launcher_themed_icons_enabled"),
+                    false, observer, UserHandle.USER_ALL);
+            cr.registerContentObserver(
+                    android.provider.Settings.Secure.getUriFor("theme_customization_overlay_packages"),
+                    false, observer, UserHandle.USER_ALL);
+        } catch (Throwable t) {
+            Slog.w(TAG, "Failed registering AiOS splash observers", t);
+        }
+    }
+
+    private void aiosRefreshThemedSplashFlags() {
+        try {
+            android.content.ContentResolver cr = mContext.getContentResolver();
+            mAiosSplashThemedIcons = android.provider.Settings.Secure.getIntForUser(
+                    cr, "aios_splash_themed_icons", 1, UserHandle.USER_CURRENT) == 1;
+            mAiosLauncherThemedIcons = android.provider.Settings.Secure.getIntForUser(
+                    cr, "aios_launcher_themed_icons_enabled", 1, UserHandle.USER_CURRENT) == 1;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void aiosEnsureThemedIconMapLoaded() {
+        if (mAiosThemedIconMap != null && mAiosLauncherContext != null) {
+            return;
+        }
+        java.util.HashMap<String, Integer> map = new java.util.HashMap<>();
+        try {
+            Context launcherCtx = mContext.createPackageContext(
+                    AIOS_LAUNCHER_PKG, Context.CONTEXT_IGNORE_SECURITY);
+            android.content.res.Resources res = launcherCtx.getResources();
+            int xmlId = res.getIdentifier("grayscale_icon_map", "xml", AIOS_LAUNCHER_PKG);
+            if (xmlId != 0) {
+                try (android.content.res.XmlResourceParser parser = res.getXml(xmlId)) {
+                    int type;
+                    while ((type = parser.next()) != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
+                        if (type == org.xmlpull.v1.XmlPullParser.START_TAG
+                                && "icon".equals(parser.getName())) {
+                            String pkg = parser.getAttributeValue(null, "package");
+                            int drawableId = parser.getAttributeResourceValue(null, "drawable", 0);
+                            if (pkg != null && drawableId != 0) {
+                                map.put(pkg, drawableId);
+                            }
+                        }
+                    }
+                }
+            }
+            mAiosLauncherContext = launcherCtx;
+            mAiosThemedIconMap = map;
+        } catch (Throwable t) {
+            Slog.w(TAG, "Failed loading Launcher3 grayscale_icon_map", t);
+            mAiosThemedIconMap = map;
+        }
+    }
+
+    private Drawable aiosCreateThemedSplashIcon(ActivityInfo ai) {
+        if (ai == null || !mAiosSplashThemedIcons || !mAiosLauncherThemedIcons) {
+            return null;
+        }
+        int curNightMode = mContext.getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        if (curNightMode != mAiosLastNightMode) {
+            mAiosLastNightMode = curNightMode;
+            mColorCache.clear();
+        }
+        aiosEnsureThemedIconMapLoaded();
+        if (mAiosLauncherContext == null || mAiosThemedIconMap == null) {
+            return null;
+        }
+        Integer resId = mAiosThemedIconMap.get(ai.packageName);
+        if (resId == null || resId == 0) {
+            return null;
+        }
+        try {
+            Drawable mono = mAiosLauncherContext.getResources().getDrawable(resId, null);
+            if (mono == null) return null;
+            mono = mono.mutate();
+            android.content.res.Resources sysRes = mContext.getResources();
+            final int bgColor;
+            final int fgColor;
+            if (curNightMode == android.content.res.Configuration.UI_MODE_NIGHT_YES) {
+                bgColor = sysRes.getColor(android.R.color.system_neutral1_800, null);
+                fgColor = sysRes.getColor(android.R.color.system_accent1_100, null);
+            } else {
+                bgColor = sysRes.getColor(android.R.color.system_accent1_100, null);
+                fgColor = sysRes.getColor(android.R.color.system_neutral2_700, null);
+            }
+            mono.setTint(fgColor);
+            Drawable insetFg = new android.graphics.drawable.InsetDrawable(mono, 0.2f);
+            return new AdaptiveIconDrawable(new ColorDrawable(bgColor), insetFg);
+        } catch (Throwable t) {
+            Slog.w(TAG, "Failed building themed splash icon for " + ai.packageName, t);
+            return null;
+        }
     }
 
     /**
@@ -357,11 +478,24 @@ public class SplashscreenContentDrawer {
         SplashScreenView build() {
             Drawable iconDrawable;
             final int animationDuration;
+            final Drawable aiosThemedIcon =
+                    (mSuggestType != STARTING_WINDOW_TYPE_EMPTY_SPLASH_SCREEN
+                            && mSuggestType != STARTING_WINDOW_TYPE_LEGACY_SPLASH_SCREEN)
+                            ? aiosCreateThemedSplashIcon(mActivityInfo)
+                            : null;
             if (mSuggestType == STARTING_WINDOW_TYPE_EMPTY_SPLASH_SCREEN
                     || mSuggestType == STARTING_WINDOW_TYPE_LEGACY_SPLASH_SCREEN) {
                 // empty or legacy splash screen case
                 animationDuration = 0;
                 mFinalIconSize = 0;
+            } else if (aiosThemedIcon != null) {
+                // AiOS themed icon splash: skip NO_BACKGROUND_SCALE (192/160) to avoid edge clipping
+                animationDuration = 0;
+                mFinalIconSize = mIconSize;
+                mFinalIconDrawables = SplashscreenIconDrawableFactory.makeIconDrawable(
+                        Color.TRANSPARENT, mThemeColor,
+                        aiosThemedIcon, mDefaultIconSize, mFinalIconSize,
+                        mSplashscreenWorkerHandler);
             } else if (mTmpAttrs.mSplashScreenIcon != null) {
                 // Using the windowSplashScreenAnimatedIcon attribute
                 iconDrawable = mTmpAttrs.mSplashScreenIcon;
@@ -893,6 +1027,10 @@ public class SplashscreenContentDrawer {
             filter.addDataScheme(IntentFilter.SCHEME_PACKAGE);
             context.registerReceiverAsUser(this, UserHandle.ALL, filter,
                     null /* broadcastPermission */, handler);
+        }
+
+        void clear() {
+            mColorMap.clear();
         }
 
         @Override

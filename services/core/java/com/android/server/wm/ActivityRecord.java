@@ -2037,11 +2037,42 @@ final class ActivityRecord extends WindowToken implements WindowManagerService.A
             return false;
         }
         if (windowDisableStarting && !launchedFromSystemSurface()) {
+            if (isAiosForceColdSplashEnabled()
+                    && isAiosSafeForForceColdSplash(isProcessRunning())) {
+                return true;
+            }
             // Check if previous activity can transfer the starting window to this activity.
             return prev != null && prev.getActivityType() == ACTIVITY_TYPE_STANDARD
                     && prev.mTransferringSplashScreenState == TRANSFER_SPLASH_SCREEN_IDLE
                     && (prev.mStartingData != null
                     || (prev.mStartingWindow != null && prev.mStartingSurface != null));
+        }
+        return true;
+    }
+
+    private boolean isAiosForceColdSplashEnabled() {
+        try {
+            return android.provider.Settings.Secure.getIntForUser(
+                    mAtmService.mContext.getContentResolver(),
+                    "aios_force_cold_splash", 1, mUserId) == 1;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    private boolean isAiosSafeForForceColdSplash(boolean processRunning) {
+        // 1. Cold start only (never force on warm/hot launch)
+        if (processRunning) {
+            return false;
+        }
+        // 2. Never force on same-package internal activity transitions
+        if (launchedFromPackage != null && launchedFromPackage.equals(packageName)) {
+            return false;
+        }
+        // 3. Strictly exclude overlay, noDisplay, home, recents, assistant
+        if (mTaskOverlay || noDisplay || isActivityTypeHome()
+                || isActivityTypeRecents() || isActivityTypeAssistant()) {
+            return false;
         }
         return true;
     }
@@ -2096,7 +2127,7 @@ final class ActivityRecord extends WindowToken implements WindowManagerService.A
                 allowTaskSnapshot, activityCreated, snapshot);
 
         //TODO(191787740) Remove for T
-        final boolean useLegacy = type == STARTING_WINDOW_TYPE_SPLASH_SCREEN
+        boolean useLegacy = type == STARTING_WINDOW_TYPE_SPLASH_SCREEN
                 && mWmService.mStartingSurfaceController.isExceptionApp(packageName, mTargetSdk,
                     () -> {
                         ActivityInfo activityInfo = intent.resolveActivityInfo(
@@ -2104,6 +2135,10 @@ final class ActivityRecord extends WindowToken implements WindowManagerService.A
                                 PackageManager.GET_META_DATA);
                         return activityInfo != null ? activityInfo.applicationInfo : null;
                     });
+        if (useLegacy && isAiosForceColdSplashEnabled()
+                && isAiosSafeForForceColdSplash(processRunning)) {
+            useLegacy = false;
+        }
 
         final int typeParameter = mWmService.mStartingSurfaceController
                 .makeStartingWindowTypeParameter(newTask, taskSwitch, processRunning,
@@ -6669,6 +6704,10 @@ final class ActivityRecord extends WindowToken implements WindowManagerService.A
                 mAtmService.compatibilityInfoForPackageLocked(info.applicationInfo);
 
         mSplashScreenStyleEmpty = shouldUseEmptySplashScreen(sourceRecord, startActivity);
+        if (mSplashScreenStyleEmpty && isAiosForceColdSplashEnabled()
+                && isAiosSafeForForceColdSplash(isProcessRunning())) {
+            mSplashScreenStyleEmpty = false;
+        }
 
         final int splashScreenTheme = startActivity ? getSplashscreenTheme() : 0;
         final int resolvedTheme = evaluateStartingWindowTheme(prev, packageName, theme,
