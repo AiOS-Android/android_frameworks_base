@@ -33,6 +33,7 @@
         android:paddingStart="@dimen/clock_padding_start">
         <com.android.keyguard.AnimatableClockView
             android:id="@+id/animatable_clock_view"
+            android:includeFontPadding="false"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="start"
@@ -61,9 +62,8 @@
             android:gravity="center_horizontal"
             android:textSize="@dimen/large_clock_text_size"
             android:fontFamily="@font/clock"
-            android:typeface="monospace"
             android:elegantTextHeight="false"
-            android:fontFeatureSettings="tnum, cv03, cv04"
+            android:fontFeatureSettings="pnum, cv03, cv04"
             chargeAnimationDelay="200"
             dozeWeight="200"
             lockScreenWeight="400"
@@ -74,6 +74,7 @@
          NotificationIconContainer has its own logic for translation. -->
     <LinearLayout
         android:id="@+id/keyguard_status_area"
+        android:layout_marginTop="-12dp"
         android:orientation="vertical"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

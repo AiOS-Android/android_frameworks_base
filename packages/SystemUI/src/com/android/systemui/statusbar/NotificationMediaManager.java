@@ -157,6 +157,17 @@ public class NotificationMediaManager implements Dumpable, TunerService.Tunable 
 
     private BackDropView mBackdrop;
     private ImageView mBackdropFront;
+    private ImageView mAiosAlbumArt;
+    public static volatile boolean sAiosCenteredMediaActive = false;
+    private boolean mAiosCenteredMediaActive = false;
+    private Bitmap mAiosLastArtworkBmp;
+    private Bitmap mAiosDisplayedBmp;
+    private static final android.view.animation.PathInterpolator AIOS_ART_INTERPOLATOR =
+            new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f);
+    private final android.os.Handler mAiosHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable mAiosExitDebounceRunnable =
+            () -> aiosApplyCenteredMediaState(false, null);
     private ImageView mBackdropBack;
 
     private boolean mShowMediaMetadata;
@@ -434,6 +445,80 @@ public class NotificationMediaManager implements Dumpable, TunerService.Tunable 
         return mMediaNotificationKey;
     }
 
+    public boolean isAiosCenteredMediaActive() {
+        return mAiosCenteredMediaActive;
+    }
+
+    private static boolean isAiosActivePlaybackState(int state) {
+        return state == PlaybackState.STATE_PLAYING
+                || state == PlaybackState.STATE_BUFFERING
+                || state == PlaybackState.STATE_CONNECTING
+                || state == PlaybackState.STATE_SKIPPING_TO_NEXT
+                || state == PlaybackState.STATE_SKIPPING_TO_PREVIOUS
+                || state == PlaybackState.STATE_FAST_FORWARDING
+                || state == PlaybackState.STATE_REWINDING;
+    }
+
+    private void aiosApplyCenteredMediaState(boolean active, @Nullable Bitmap bmp) {
+        boolean wasActive = mAiosCenteredMediaActive;
+        mAiosCenteredMediaActive = active;
+        sAiosCenteredMediaActive = active;
+
+        if (!active) {
+            mAiosLastArtworkBmp = null;
+            mAiosDisplayedBmp = null;
+        } else if (bmp != null && !bmp.isRecycled() && mAiosAlbumArt != null) {
+            boolean prevInvalid = (mAiosDisplayedBmp == null || mAiosDisplayedBmp.isRecycled());
+            boolean bmpChanged = prevInvalid
+                    || (mAiosDisplayedBmp != bmp && !bmp.sameAs(mAiosDisplayedBmp));
+            if (bmpChanged) {
+                Drawable prevDrawable = mAiosAlbumArt.getDrawable();
+                if (prevDrawable instanceof android.graphics.drawable.TransitionDrawable) {
+                    android.graphics.drawable.TransitionDrawable prevTd =
+                            (android.graphics.drawable.TransitionDrawable) prevDrawable;
+                    prevDrawable = prevTd.getNumberOfLayers() > 1
+                            ? prevTd.getDrawable(1) : prevTd.getDrawable(0);
+                }
+                if (prevDrawable instanceof BitmapDrawable) {
+                    Bitmap prevBmp = ((BitmapDrawable) prevDrawable).getBitmap();
+                    if (prevBmp == null || prevBmp.isRecycled()) {
+                        prevDrawable = null;
+                    }
+                }
+                BitmapDrawable nextDrawable = new BitmapDrawable(mContext.getResources(), bmp);
+                if (wasActive && prevDrawable != null
+                        && mAiosAlbumArt.getVisibility() == View.VISIBLE) {
+                    android.graphics.drawable.TransitionDrawable td =
+                            new android.graphics.drawable.TransitionDrawable(
+                                    new Drawable[] { prevDrawable, nextDrawable });
+                    td.setCrossFadeEnabled(true);
+                    mAiosAlbumArt.setImageDrawable(td);
+                    td.startTransition(280);
+                    mAiosAlbumArt.animate().cancel();
+                    mAiosAlbumArt.setScaleX(0.96f);
+                    mAiosAlbumArt.setScaleY(0.96f);
+                    mAiosAlbumArt.animate()
+                            .scaleX(1.0f)
+                            .scaleY(1.0f)
+                            .setDuration(280)
+                            .setInterpolator(AIOS_ART_INTERPOLATOR)
+                            .start();
+                } else {
+                    mAiosAlbumArt.setImageDrawable(nextDrawable);
+                }
+                mAiosDisplayedBmp = bmp;
+            }
+        }
+
+        if (com.android.systemui.statusbar.phone.NotificationPanelViewController.sAiosInstance != null) {
+            com.android.systemui.statusbar.phone.NotificationPanelViewController.sAiosInstance
+                    .aiosSetLockscreenMusicActive(active);
+        }
+        if (NotificationShadeDepthController.sAiosInstance != null) {
+            NotificationShadeDepthController.sAiosInstance.aiosScheduleUpdate();
+        }
+    }
+
     public MediaMetadata getMediaMetadata() {
         return mMediaMetadata;
     }
@@ -705,9 +790,40 @@ public class NotificationMediaManager implements Dumpable, TunerService.Tunable 
     private void finishUpdateMediaMetaData(boolean metaDataChanged, boolean allowEnterAnimation,
             @Nullable Bitmap bmp) {
         Drawable artworkDrawable = null;
-        // set media artwork as lockscreen wallpaper if player is playing
-        if (bmp != null && (mShowMediaMetadata || !ENABLE_LOCKSCREEN_WALLPAPER) &&
-                PlaybackState.STATE_PLAYING == getMediaControllerPlaybackState(mMediaController)) {
+        int aiosMediaStyle = android.provider.Settings.System.getIntForUser(
+                mContext.getContentResolver(), "aios_lockscreen_media_style", 0,
+                android.os.UserHandle.USER_CURRENT);
+        int pbState = getMediaControllerPlaybackState(mMediaController);
+        boolean isActivePlayback = isAiosActivePlaybackState(pbState);
+        boolean isPlayingNow = (bmp != null) && isActivePlayback;
+        boolean onKeyguardNow = mStatusBarStateController.getState() == StatusBarState.KEYGUARD;
+        if (aiosMediaStyle == 0 && onKeyguardNow && isActivePlayback) {
+            mAiosHandler.removeCallbacks(mAiosExitDebounceRunnable);
+            Bitmap effectiveBmp = bmp;
+            if (effectiveBmp != null) {
+                mAiosLastArtworkBmp = effectiveBmp;
+            } else if (mAiosLastArtworkBmp != null && !mAiosLastArtworkBmp.isRecycled()) {
+                // Keep cached artwork during brief metadata gap while skipping tracks
+                effectiveBmp = mAiosLastArtworkBmp;
+            }
+            if (effectiveBmp != null) {
+                aiosApplyCenteredMediaState(true, effectiveBmp);
+            }
+            // Keep artworkDrawable null so BackDropView never replaces/zooms real lockscreen wallpaper!
+        } else if (aiosMediaStyle != 0 || !onKeyguardNow) {
+            mAiosHandler.removeCallbacks(mAiosExitDebounceRunnable);
+            aiosApplyCenteredMediaState(false, null);
+        } else {
+            // Brief 250ms debounce when transitioning to PAUSED/STOPPED to absorb track-skip hiccups
+            if (mAiosCenteredMediaActive) {
+                mAiosHandler.removeCallbacks(mAiosExitDebounceRunnable);
+                mAiosHandler.postDelayed(mAiosExitDebounceRunnable, 250L);
+            } else {
+                aiosApplyCenteredMediaState(false, null);
+            }
+        }
+        // set media artwork as lockscreen wallpaper if player is playing (classic mode = 1)
+        if (aiosMediaStyle == 1 && isPlayingNow && (mShowMediaMetadata || !ENABLE_LOCKSCREEN_WALLPAPER)) {
             switch (mAlbumArtFilter) {
                 case 0:
                 default:
@@ -868,6 +984,19 @@ public class NotificationMediaManager implements Dumpable, TunerService.Tunable 
             ScrimController scrimController, LockscreenWallpaper lockscreenWallpaper) {
         mBackdrop = backdrop;
         mBackdropFront = backdropFront;
+        if (backdrop != null) {
+            mAiosAlbumArt = backdrop.getParent() instanceof android.view.View ? ((android.view.View) backdrop.getParent()).findViewById(com.android.systemui.R.id.aios_lockscreen_album_art) : null;
+            if (mAiosAlbumArt != null) {
+                final float radiusPx = 24f * mContext.getResources().getDisplayMetrics().density;
+                mAiosAlbumArt.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(android.view.View view, android.graphics.Outline outline) {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radiusPx);
+                    }
+                });
+                mAiosAlbumArt.setClipToOutline(true);
+            }
+        }
         mBackdropBack = backdropBack;
         mScrimController = scrimController;
         mLockscreenWallpaper = lockscreenWallpaper;

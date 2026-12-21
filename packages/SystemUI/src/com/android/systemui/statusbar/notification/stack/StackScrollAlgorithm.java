@@ -291,6 +291,9 @@ public class StackScrollAlgorithm {
             // add top padding at the start as long as we're not on the lock screen
             currentY += mNotificationScrimPadding;
         }
+        final boolean aiosForceFold = ambientState.isOnKeyguard()
+                && ambientState.isAiosFoldAllKeyguardNotifs()
+                && !ambientState.isDozing();
         state.firstViewInShelf = null;
         for (int i = 0; i < state.visibleChildren.size(); i++) {
             final ExpandableView view = state.visibleChildren.get(i);
@@ -305,7 +308,9 @@ public class StackScrollAlgorithm {
             if (ambientState.getShelf() != null) {
                 final float shelfStart = ambientState.getStackEndHeight()
                         - ambientState.getShelf().getIntrinsicHeight();
-                if (currentY >= shelfStart
+                boolean forceIntoShelf = aiosForceFold
+                        && (view instanceof ExpandableNotificationRow);
+                if ((currentY >= shelfStart || forceIntoShelf)
                         && !(view instanceof FooterView)
                         && state.firstViewInShelf == null) {
                     state.firstViewInShelf = view;
@@ -495,13 +500,41 @@ public class StackScrollAlgorithm {
                                     : (int) ambientState.getStackHeight();
                     final int shelfStart =
                             stackBottom - ambientState.getShelf().getIntrinsicHeight();
-                    viewState.yTranslation = Math.min(viewState.yTranslation, shelfStart);
-                    if (viewState.yTranslation >= shelfStart) {
-                        viewState.hidden = !view.isExpandAnimationRunning()
-                                && !view.hasExpandingChild();
+                    final boolean aiosForceRowInShelf = ambientState.isOnKeyguard()
+                            && ambientState.isAiosFoldAllKeyguardNotifs()
+                            && !ambientState.isDozing()
+                            && (view instanceof ExpandableNotificationRow);
+                    if (aiosForceRowInShelf) {
+                        float mediaEndLocal = 0f;
+                        for (int mIdx = 0; mIdx < algorithmState.visibleChildren.size(); mIdx++) {
+                            ExpandableView mv = algorithmState.visibleChildren.get(mIdx);
+                            if (mv instanceof com.android.systemui.statusbar.notification.stack.MediaHeaderView
+                                    && mv.getVisibility() != View.GONE) {
+                                mediaEndLocal = getMaxAllowedChildHeight(mv) + mPaddingBetweenElements;
+                                break;
+                            }
+                        }
+                        float targetShelfLocal = mediaEndLocal > 0f
+                                ? Math.min(mediaEndLocal, shelfStart)
+                                : shelfStart;
+                        viewState.yTranslation = Math.max(0f, targetShelfLocal);
+                        boolean expanding = view.isExpandAnimationRunning()
+                                || view.hasExpandingChild();
+                        viewState.hidden = !expanding;
+                        if (!expanding) {
+                            viewState.alpha = 0f;
+                        }
                         viewState.inShelf = true;
-                        // Notifications in the shelf cannot be visible HUNs.
                         viewState.headsUpIsVisible = false;
+                    } else {
+                        viewState.yTranslation = Math.min(viewState.yTranslation, shelfStart);
+                        if (viewState.yTranslation >= shelfStart) {
+                            viewState.hidden = !view.isExpandAnimationRunning()
+                                    && !view.hasExpandingChild();
+                            viewState.inShelf = true;
+                            // Notifications in the shelf cannot be visible HUNs.
+                            viewState.headsUpIsVisible = false;
+                        }
                     }
                 }
             }

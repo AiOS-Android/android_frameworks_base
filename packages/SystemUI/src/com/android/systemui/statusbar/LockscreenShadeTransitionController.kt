@@ -198,7 +198,7 @@ class LockscreenShadeTransitionController @Inject constructor(
         notificationShelfController.setOnClickListener {
             if (statusBarStateController.state == StatusBarState.KEYGUARD) {
                 statusbar.wakeUpIfDozing(SystemClock.uptimeMillis(), it, "SHADE_CLICK")
-                goToLockedShade(it)
+                goToLockedShade(null)
             }
         }
     }

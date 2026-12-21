@@ -273,6 +273,16 @@ public class NotificationPanelViewController extends PanelViewController {
     @VisibleForTesting final StatusBarStateListener mStatusBarStateListener =
             new StatusBarStateListener();
     private final NotificationPanelView mView;
+    public static volatile NotificationPanelViewController sAiosInstance;
+    public static volatile boolean sAiosCenteredMediaLayoutSuppressed = false;
+    public static volatile float sAiosMediaProgress = 0f;
+    private float mAiosMediaProgress = 0f;
+    private ValueAnimator mAiosMediaAnimator;
+    private int mAiosLockscreenMediaStackPadding = 0;
+    private android.view.View mAiosAlbumArtView;
+    private android.view.View mAiosMediaDimFallbackView;
+    private static final android.view.animation.PathInterpolator AIOS_MEDIA_INTERPOLATOR =
+            new android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f);
     private final VibratorHelper mVibratorHelper;
     private final MetricsLogger mMetricsLogger;
     private final ActivityManager mActivityManager;
@@ -788,6 +798,7 @@ public class NotificationPanelViewController extends PanelViewController {
                 panelExpansionStateManager,
                 ambientState);
         mView = view;
+        sAiosInstance = this;
         mVibratorHelper = vibratorHelper;
         mKeyguardMediaController = keyguardMediaController;
         mPrivacyDotViewController = privacyDotViewController;
@@ -1270,6 +1281,12 @@ public class NotificationPanelViewController extends PanelViewController {
         if (recompute) {
             mMaxAllowedKeyguardNotifications = Math.max(computeMaxKeyguardNotifications(), 1);
         }
+        boolean aiosFoldAll = isAiosCenteredMediaLayoutActive()
+                && mKeyguardShowing
+                && mBarState == StatusBarState.KEYGUARD
+                && !mKeyguardBypassController.getBypassEnabled()
+                && computeQsExpansionFraction() <= 0.05f;
+        mAmbientState.setAiosFoldAllKeyguardNotifs(aiosFoldAll);
 
         if (mKeyguardShowing && !mKeyguardBypassController.getBypassEnabled()) {
             mNotificationStackScrollLayoutController.setMaxDisplayedNotifications(
@@ -1357,6 +1374,19 @@ public class NotificationPanelViewController extends PanelViewController {
             updateClockAppearance();
         }
         if (!onKeyguard) {
+            if (mAiosMediaAnimator != null) {
+                mAiosMediaAnimator.cancel();
+                mAiosMediaAnimator = null;
+            }
+            if (mAiosMediaProgress != 0f) {
+                mAiosMediaProgress = 0f;
+                sAiosMediaProgress = 0f;
+                if (com.android.systemui.statusbar.NotificationShadeDepthController.sAiosInstance != null) {
+                    com.android.systemui.statusbar.NotificationShadeDepthController.sAiosInstance.aiosScheduleUpdate();
+                }
+            }
+            mAiosLockscreenMediaStackPadding = 0;
+            mAmbientState.setAiosFoldAllKeyguardNotifs(false);
             if (mShouldUseSplitNotificationShade) {
                 // Quick settings are not on the top of the notifications
                 // when in split shade mode (they are on the left side),
@@ -1367,8 +1397,29 @@ public class NotificationPanelViewController extends PanelViewController {
             }
         } else {
             stackScrollerPadding = mClockPositionResult.stackScrollerPaddingExpanded;
+            boolean aiosActive = isAiosCenteredMediaLayoutActive();
+            float qsFraction = MathUtils.constrain(computeQsExpansionFraction(), 0f, 1f);
+            boolean aiosFoldAll = aiosActive
+                    && mKeyguardShowing
+                    && mBarState == StatusBarState.KEYGUARD
+                    && !mKeyguardBypassController.getBypassEnabled()
+                    && qsFraction <= 0.05f;
+            mAmbientState.setAiosFoldAllKeyguardNotifs(aiosFoldAll);
+            if (aiosActive || mAiosMediaProgress > 0.001f) {
+                int aiosTargetPad = aiosComputeAndApplyDynamicMediaLayout();
+                if (aiosTargetPad > 0) {
+                    mAiosLockscreenMediaStackPadding = aiosTargetPad;
+                    int progressPad = (int) MathUtils.lerp(
+                            stackScrollerPadding, aiosTargetPad, mAiosMediaProgress);
+                    stackScrollerPadding = (int) MathUtils.lerp(
+                            progressPad, stackScrollerPadding, qsFraction);
+                }
+            } else {
+                mAiosLockscreenMediaStackPadding = 0;
+            }
         }
 
+        aiosSyncAlbumArtWithLockscreen();
         mSplitShadeHeaderController.setShadeExpandedFraction(getExpandedFraction());
         mNotificationStackScrollLayoutController.setIntrinsicPadding(stackScrollerPadding);
         mKeyguardBottomArea.setAntiBurnInOffsetX(mClockPositionResult.clockX);
@@ -1388,7 +1439,9 @@ public class NotificationPanelViewController extends PanelViewController {
         boolean splitShadeWithActiveMedia =
                 mShouldUseSplitNotificationShade
                         && mMediaDataManager.hasActiveMediaOrRecommendation();
-        if ((hasVisibleNotifications && !mShouldUseSplitNotificationShade)
+        boolean aiosForceSmallClock = isAiosCenteredMediaLayoutActive() && !mDozing;
+        if (aiosForceSmallClock
+                || (hasVisibleNotifications && !mShouldUseSplitNotificationShade)
                 || (splitShadeWithActiveMedia && !mDozing)) {
             mKeyguardStatusViewController.displayClock(SMALL);
         } else {
@@ -2661,6 +2714,12 @@ public class NotificationPanelViewController extends PanelViewController {
             return 0;
         }
         if (!mKeyguardBypassController.getBypassEnabled()) {
+            if (mAiosMediaProgress > 0.001f && mAiosLockscreenMediaStackPadding > 0) {
+                return (int) MathUtils.lerp(
+                        mClockPositionResult.stackScrollerPadding,
+                        mAiosLockscreenMediaStackPadding,
+                        mAiosMediaProgress);
+            }
             return mClockPositionResult.stackScrollerPadding;
         }
         int collapsedPosition = mHeadsUpInset;
@@ -2729,8 +2788,12 @@ public class NotificationPanelViewController extends PanelViewController {
             // we want at least 1 pixel otherwise the panel won't be clipped
             position = Math.max(1, position);
         }
+        if (mTransitioningToFullShadeProgress > 0.01f) {
+            mAmbientState.setAiosFoldAllKeyguardNotifs(false);
+        }
         mTransitionToFullShadeQSPosition = position;
         updateQsExpansion();
+        aiosSyncAlbumArtWithLockscreen();
     }
 
     /**
@@ -3417,6 +3480,7 @@ public class NotificationPanelViewController extends PanelViewController {
     public void setBouncerShowing(boolean bouncerShowing) {
         mBouncerShowing = bouncerShowing;
         updateVisibility();
+        aiosSyncAlbumArtWithLockscreen();
     }
 
     @Override
@@ -5043,4 +5107,348 @@ public class NotificationPanelViewController extends PanelViewController {
             mainLocation[1] + mReTickerComeback.getHeight()
         ));
     };
+
+    private boolean isAiosCenteredMediaLayoutActive() {
+        if (!com.android.systemui.statusbar.NotificationMediaManager.sAiosCenteredMediaActive) {
+            return false;
+        }
+        if (mShouldUseSplitNotificationShade) {
+            return false;
+        }
+        if (mResources.getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+            return false;
+        }
+        return true;
+    }
+
+    private int aiosComputeAndApplyDynamicMediaLayout() {
+        if (mView == null) return 0;
+        int panelWidth = mView.getWidth();
+        int panelHeight = mView.getHeight();
+        if (panelWidth <= 0 || panelHeight <= 0) return 0;
+
+        float density = mResources.getDisplayMetrics().density;
+
+        // 1. Top bound: measure real window-relative bottom of small clock + visible date/weather children
+        int maxSaneClockBottom = (int) (panelHeight * 0.36f);
+        int clockBottom = 0;
+        int[] panelLoc = new int[2];
+        mView.getLocationInWindow(panelLoc);
+
+        android.view.View smallClockFrame = mView.findViewById(R.id.lockscreen_clock_view);
+        if (smallClockFrame != null && smallClockFrame.getVisibility() == View.VISIBLE
+                && smallClockFrame.getHeight() > 0) {
+            int[] loc = new int[2];
+            smallClockFrame.getLocationInWindow(loc);
+            int relBottom = (loc[1] - panelLoc[1]) + smallClockFrame.getHeight();
+            if (relBottom > mStatusBarHeaderHeightKeyguard && relBottom <= maxSaneClockBottom) {
+                clockBottom = Math.max(clockBottom, relBottom);
+            }
+        }
+        android.view.View statusArea = mView.findViewById(R.id.keyguard_status_area);
+        if (statusArea instanceof android.view.ViewGroup
+                && statusArea.getVisibility() == View.VISIBLE) {
+            android.view.ViewGroup vg = (android.view.ViewGroup) statusArea;
+            for (int c = 0; c < vg.getChildCount(); c++) {
+                android.view.View child = vg.getChildAt(c);
+                // Only count VISIBLE children (includes keyguard_slice_view date+weather; skips invisible AOD icons)
+                if (child != null && child.getVisibility() == View.VISIBLE
+                        && child.getHeight() > 0) {
+                    int[] loc = new int[2];
+                    child.getLocationInWindow(loc);
+                    int relBottom = (loc[1] - panelLoc[1]) + child.getHeight();
+                    if (relBottom > mStatusBarHeaderHeightKeyguard
+                            && relBottom <= maxSaneClockBottom) {
+                        clockBottom = Math.max(clockBottom, relBottom);
+                    }
+                }
+            }
+        }
+        if (clockBottom <= mStatusBarHeaderHeightKeyguard) {
+            int fallbackPad = mClockPositionResult != null
+                    ? mClockPositionResult.stackScrollerPadding : 0;
+            if (fallbackPad > mStatusBarHeaderHeightKeyguard
+                    && fallbackPad <= maxSaneClockBottom) {
+                clockBottom = fallbackPad;
+            } else {
+                clockBottom = mStatusBarHeaderHeightKeyguard + (int) (144f * density);
+            }
+        }
+        int topBound = clockBottom + (int) (2f * density);
+
+        // 2. Bottom bound: lock icon / UDFPS / indication area / gesture bar + 6dp buffer
+        int safeBottom = panelHeight - (int) (88f * density);
+        int indicationBottomPad = (int) Math.max(
+                mIndicationBottomPadding, mAmbientIndicationBottomPadding);
+        if (indicationBottomPad > 0 && indicationBottomPad < panelHeight * 0.35f) {
+            safeBottom = Math.min(safeBottom, panelHeight - indicationBottomPad);
+        }
+        if (mKeyguardBottomArea != null) {
+            android.view.View indicationArea =
+                    mKeyguardBottomArea.findViewById(R.id.keyguard_indication_area);
+            if (indicationArea != null && indicationArea.getVisibility() == View.VISIBLE
+                    && indicationArea.getHeight() > 0) {
+                int[] loc = new int[2];
+                indicationArea.getLocationInWindow(loc);
+                int relTop = loc[1] - panelLoc[1];
+                if (relTop > panelHeight * 0.65f && relTop < panelHeight) {
+                    safeBottom = Math.min(safeBottom, relTop);
+                }
+            }
+        }
+        if (mLockIconViewController != null && mLockIconViewController.getTop() > 0) {
+            int lockTop = (int) mLockIconViewController.getTop();
+            if (lockTop > panelHeight * 0.60f && lockTop < panelHeight) {
+                safeBottom = Math.min(safeBottom, lockTop);
+            }
+        }
+        int bottomBound = safeBottom - (int) (6f * density);
+
+        // 3. Measure actual player height (80dp..170dp sane range, else 112dp fallback)
+        int minPlayerH = (int) (80f * density);
+        int maxPlayerH = (int) (170f * density);
+        int playerHeight = 0;
+        boolean hasRegularNotifs = false;
+        if (mNotificationStackScrollLayoutController != null) {
+            int childCount = mNotificationStackScrollLayoutController.getChildCount();
+            for (int i = 0; i < childCount; i++) {
+                ExpandableView child = mNotificationStackScrollLayoutController.getChildAt(i);
+                if (child == null || child.getVisibility() == View.GONE) {
+                    continue;
+                }
+                if (child instanceof MediaHeaderView) {
+                    int h = child.getIntrinsicHeight();
+                    if (h >= minPlayerH && h <= maxPlayerH) {
+                        playerHeight = h;
+                    }
+                } else if (child instanceof ExpandableNotificationRow) {
+                    hasRegularNotifs = true;
+                }
+            }
+        }
+        if (playerHeight <= 0) {
+            playerHeight = (int) (112f * density);
+        }
+        int shelfReserve = hasRegularNotifs
+                ? (int) (46f * density)
+                : (int) (8f * density);
+        int coverToPlayerGap = (int) (13f * density);
+
+        // 4. Compute enlarged cover size & anchor player lower (eliminating excess bottom gap)
+        int availTotal = Math.max(0, bottomBound - topBound);
+        int availForCover = bottomBound - shelfReserve - playerHeight - coverToPlayerGap - topBound;
+        int minCover = (int) (156f * density);
+        int maxCover = (int) (296f * density);
+        int widthCap = (int) (panelWidth * 0.72f);
+        int coverSize = Math.min(widthCap, availForCover);
+        coverSize = Math.max(minCover, Math.min(maxCover, coverSize));
+        if (availForCover < minCover && availForCover > (int) (108f * density)) {
+            coverSize = availForCover;
+        }
+
+        int totalBlockH = coverSize + coverToPlayerGap + playerHeight + shelfReserve;
+        int surplus = Math.max(0, availTotal - totalBlockH);
+        int coverTop = topBound + (int) (surplus * 0.35f);
+        int playerTop = bottomBound - shelfReserve - playerHeight - (int) (surplus * 0.15f);
+        int minPlayerTop = coverTop + coverSize + coverToPlayerGap;
+        if (playerTop < minPlayerTop) {
+            playerTop = minPlayerTop;
+        }
+
+        android.view.View art = mView.findViewById(
+                com.android.systemui.R.id.aios_lockscreen_album_art);
+        if (art != null && art.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams) {
+            android.view.ViewGroup.MarginLayoutParams lp =
+                    (android.view.ViewGroup.MarginLayoutParams) art.getLayoutParams();
+            if (lp.width != coverSize || lp.height != coverSize || lp.topMargin != coverTop) {
+                lp.width = coverSize;
+                lp.height = coverSize;
+                lp.topMargin = coverTop;
+                art.setLayoutParams(lp);
+            }
+        }
+        return playerTop;
+    }
+
+    public void aiosSetLockscreenMusicActive(boolean active) {
+        if (mView == null) return;
+        mView.post(() -> {
+            if (mAiosMediaAnimator != null) {
+                mAiosMediaAnimator.cancel();
+                mAiosMediaAnimator = null;
+            }
+            boolean bouncerUp = mBouncerShowing
+                    || (mStatusBar != null && mStatusBar.isBouncerShowing());
+            boolean canShow = active
+                    && mKeyguardShowing
+                    && mBarState == StatusBarState.KEYGUARD
+                    && !mDozing
+                    && !bouncerUp
+                    && isAiosCenteredMediaLayoutActive();
+            float target = canShow ? 1f : 0f;
+
+            updateMaxDisplayedNotifications(true);
+            if (canShow) {
+                int pad = aiosComputeAndApplyDynamicMediaLayout();
+                if (pad > 0) {
+                    mAiosLockscreenMediaStackPadding = pad;
+                }
+            }
+            if (Math.abs(mAiosMediaProgress - target) < 0.005f) {
+                mAiosMediaProgress = target;
+                sAiosMediaProgress = target;
+                positionClockAndNotifications(true);
+                aiosSyncAlbumArtWithLockscreen();
+                if (com.android.systemui.statusbar.NotificationShadeDepthController.sAiosInstance != null) {
+                    com.android.systemui.statusbar.NotificationShadeDepthController.sAiosInstance.aiosScheduleUpdate();
+                }
+                return;
+            }
+
+            if (target > 0f) {
+                android.view.View art = mView.findViewById(
+                        com.android.systemui.R.id.aios_lockscreen_album_art);
+                if (art != null && art.getVisibility() != View.VISIBLE) {
+                    art.setVisibility(View.VISIBLE);
+                }
+            }
+
+            ValueAnimator anim = ValueAnimator.ofFloat(mAiosMediaProgress, target);
+            anim.setDuration(320L);
+            anim.setInterpolator(AIOS_MEDIA_INTERPOLATOR);
+            anim.addUpdateListener(a -> {
+                float val = (float) a.getAnimatedValue();
+                mAiosMediaProgress = val;
+                sAiosMediaProgress = val;
+                requestScrollerTopPaddingUpdate(false);
+                aiosSyncAlbumArtWithLockscreen();
+                if (com.android.systemui.statusbar.NotificationShadeDepthController.sAiosInstance != null) {
+                    com.android.systemui.statusbar.NotificationShadeDepthController.sAiosInstance.aiosScheduleUpdate();
+                }
+            });
+            anim.addListener(new AnimatorListenerAdapter() {
+                @Override
+                public void onAnimationEnd(Animator animation) {
+                    if (mAiosMediaAnimator == animation) {
+                        mAiosMediaAnimator = null;
+                    }
+                    positionClockAndNotifications(true);
+                    aiosSyncAlbumArtWithLockscreen();
+                    if (com.android.systemui.statusbar.NotificationShadeDepthController.sAiosInstance != null) {
+                        com.android.systemui.statusbar.NotificationShadeDepthController.sAiosInstance.aiosScheduleUpdate();
+                    }
+                }
+            });
+            mAiosMediaAnimator = anim;
+            positionClockAndNotifications(true);
+            anim.start();
+        });
+    }
+
+    private android.view.View aiosGetAlbumArtView() {
+        if (mView == null) return null;
+        if (mAiosAlbumArtView == null || !mAiosAlbumArtView.isAttachedToWindow()) {
+            mAiosAlbumArtView = mView.findViewById(
+                    com.android.systemui.R.id.aios_lockscreen_album_art);
+        }
+        return mAiosAlbumArtView;
+    }
+
+    private android.view.View aiosGetMediaDimFallbackView() {
+        if (mView == null) return null;
+        if (mAiosMediaDimFallbackView == null || !mAiosMediaDimFallbackView.isAttachedToWindow()) {
+            mAiosMediaDimFallbackView = mView.findViewById(
+                    com.android.systemui.R.id.aios_lockscreen_media_dim_fallback);
+        }
+        return mAiosMediaDimFallbackView;
+    }
+
+    public void aiosRefreshLockscreenMusicLayout() {
+        aiosSetLockscreenMusicActive(
+                com.android.systemui.statusbar.NotificationMediaManager.sAiosCenteredMediaActive);
+    }
+
+    public void aiosSyncAlbumArtWithLockscreen() {
+        if (mView == null) return;
+        android.view.View art = aiosGetAlbumArtView();
+        android.view.View dimFallback = aiosGetMediaDimFallbackView();
+        boolean bouncerUp = mBouncerShowing
+                || (mStatusBar != null && mStatusBar.isBouncerShowing());
+        boolean envAllowed = mKeyguardShowing
+                && mBarState == StatusBarState.KEYGUARD
+                && !mDozing
+                && !bouncerUp
+                && !mShouldUseSplitNotificationShade
+                && mResources.getConfiguration().orientation
+                        != android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        boolean show = envAllowed && mAiosMediaProgress > 0.001f;
+        boolean prevSuppressed = sAiosCenteredMediaLayoutSuppressed;
+        sAiosCenteredMediaLayoutSuppressed = !envAllowed;
+        if (prevSuppressed != sAiosCenteredMediaLayoutSuppressed
+                && com.android.systemui.statusbar.NotificationShadeDepthController.sAiosInstance != null) {
+            com.android.systemui.statusbar.NotificationShadeDepthController.sAiosInstance.aiosScheduleUpdate();
+        }
+        if (!show) {
+            if (!envAllowed && mAiosMediaAnimator != null) {
+                mAiosMediaAnimator.cancel();
+                mAiosMediaAnimator = null;
+                mAiosMediaProgress = 0f;
+                sAiosMediaProgress = 0f;
+            }
+            if (art != null && art.getVisibility() != View.GONE
+                    && (mAiosMediaAnimator == null || !envAllowed)) {
+                art.animate().cancel();
+                art.setAlpha(0f);
+                art.setScaleX(1f);
+                art.setScaleY(1f);
+                art.setTranslationY(0f);
+                art.setVisibility(View.GONE);
+            }
+            if (dimFallback != null && dimFallback.getVisibility() != View.GONE) {
+                dimFallback.setAlpha(0f);
+                dimFallback.setVisibility(View.GONE);
+            }
+            return;
+        }
+        float exp = MathUtils.constrain(getExpandedFraction(), 0f, 1f);
+        float qsFade = MathUtils.constrain(1f - computeQsExpansionFraction() * 1.8f, 0f, 1f);
+        float fullShadeFade = MathUtils.constrain(
+                1f - mTransitioningToFullShadeProgress * 2.8f, 0f, 1f);
+        float progress = MathUtils.constrain(mAiosMediaProgress, 0f, 1f);
+        float targetAlpha = progress * exp * qsFade * fullShadeFade;
+        float density = mResources.getDisplayMetrics().density;
+        if (art != null) {
+            if (art.getVisibility() != View.VISIBLE && targetAlpha > 0.005f) {
+                art.setVisibility(View.VISIBLE);
+            }
+            art.setAlpha(targetAlpha);
+            if (progress < 0.995f || fullShadeFade < 0.995f) {
+                float enterScale = MathUtils.lerp(0.86f, 1.0f, progress);
+                float shadeScale = MathUtils.lerp(0.92f, 1.0f, fullShadeFade);
+                float finalScale = enterScale * shadeScale;
+                art.setScaleX(finalScale);
+                art.setScaleY(finalScale);
+            }
+            float enterOffsetY = (1f - progress) * (16f * density);
+            // Match NotificationStackScrollLayout's exact vertical displacement during hint bounce / unlock
+            float stackShiftY = mAiosLockscreenMediaStackPadding > 0
+                    ? -(1f - exp) * mAiosLockscreenMediaStackPadding
+                    : (1f - exp) * -180f;
+            art.setTranslationY(enterOffsetY + stackShiftY);
+        }
+        boolean supportsBlur = com.android.systemui.statusbar.NotificationShadeDepthController.sAiosInstance != null
+                && com.android.systemui.statusbar.NotificationShadeDepthController.sAiosInstance.aiosSupportsBlur();
+        if (dimFallback != null) {
+            if (!supportsBlur && targetAlpha > 0.005f) {
+                if (dimFallback.getVisibility() != View.VISIBLE) {
+                    dimFallback.setVisibility(View.VISIBLE);
+                }
+                dimFallback.setAlpha(targetAlpha);
+            } else if (dimFallback.getVisibility() != View.GONE) {
+                dimFallback.setAlpha(0f);
+                dimFallback.setVisibility(View.GONE);
+            }
+        }
+    }
 }

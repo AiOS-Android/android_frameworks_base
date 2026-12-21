@@ -202,7 +202,27 @@ public class NotificationShelf extends ActivatableNotificationView implements
             }
 
             final float stackEnd = ambientState.getStackY() + ambientState.getStackHeight();
-            viewState.yTranslation = stackEnd - viewState.height;
+            float shelfY = stackEnd - viewState.height;
+            if (ambientState.isOnKeyguard()
+                    && ambientState.isAiosFoldAllKeyguardNotifs()
+                    && !ambientState.isDozing()) {
+                float mediaEndY = -1f;
+                for (int idx = 0; idx < algorithmState.visibleChildren.size(); idx++) {
+                    ExpandableView child = algorithmState.visibleChildren.get(idx);
+                    if (child instanceof com.android.systemui.statusbar.notification.stack.MediaHeaderView
+                            && child.getVisibility() != GONE) {
+                        ExpandableViewState ms = child.getViewState();
+                        if (ms != null) {
+                            mediaEndY = ms.yTranslation + ms.height + mPaddingBetweenElements;
+                        }
+                        break;
+                    }
+                }
+                if (mediaEndY > 0f) {
+                    shelfY = Math.min(mediaEndY, shelfY);
+                }
+            }
+            viewState.yTranslation = shelfY;
         } else {
             viewState.hidden = true;
             viewState.location = ExpandableViewState.LOCATION_GONE;
@@ -321,6 +341,16 @@ public class NotificationShelf extends ActivatableNotificationView implements
         }
 
         clipTransientViews();
+
+        boolean aiosFoldAll = mAmbientState != null
+                && mAmbientState.isOnKeyguard()
+                && mAmbientState.isAiosFoldAllKeyguardNotifs()
+                && !mAmbientState.isDozing();
+        if (aiosFoldAll) {
+            clipTopAmount = 0;
+            backgroundTop = 0;
+            firstElementRoundness = 1.0f;
+        }
 
         setClipTopAmount(clipTopAmount);
 
@@ -821,6 +851,40 @@ public class NotificationShelf extends ActivatableNotificationView implements
     @Override
     public boolean needsClippingToShelf() {
         return false;
+    }
+
+    private float mAiosDownX;
+    private float mAiosDownY;
+    private long mAiosDownTime;
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (mAmbientState != null
+                && mAmbientState.isOnKeyguard()
+                && mAmbientState.isAiosFoldAllKeyguardNotifs()
+                && !mAmbientState.isDozing()) {
+            int action = event.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                mAiosDownX = event.getX();
+                mAiosDownY = event.getY();
+                mAiosDownTime = android.os.SystemClock.uptimeMillis();
+            } else if (action == android.view.MotionEvent.ACTION_UP) {
+                float slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                float dx = Math.abs(event.getX() - mAiosDownX);
+                float dy = Math.abs(event.getY() - mAiosDownY);
+                long dt = android.os.SystemClock.uptimeMillis() - mAiosDownTime;
+                if (dx <= slop && dy <= slop && dt < 450L) {
+                    android.view.MotionEvent cancelEvent =
+                            android.view.MotionEvent.obtain(event);
+                    cancelEvent.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancelEvent);
+                    cancelEvent.recycle();
+                    performClick();
+                    return true;
+                }
+            }
+        }
+        return super.dispatchTouchEvent(event);
     }
 
     public void setController(NotificationShelfController notificationShelfController) {

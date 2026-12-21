@@ -51,6 +51,7 @@ public class AmbientState {
     private float mOverScrollTopAmount;
     private float mOverScrollBottomAmount;
     private boolean mDozing;
+    private boolean mAiosFoldAllKeyguardNotifs;
     private boolean mHideSensitive;
     private float mStackTranslation;
     private int mLayoutHeight;
@@ -282,6 +283,14 @@ public class AmbientState {
 
     public boolean isDozing() {
         return mDozing;
+    }
+
+    public void setAiosFoldAllKeyguardNotifs(boolean fold) {
+        mAiosFoldAllKeyguardNotifs = fold;
+    }
+
+    public boolean isAiosFoldAllKeyguardNotifs() {
+        return mAiosFoldAllKeyguardNotifs;
     }
 
     public boolean isHideSensitive() {

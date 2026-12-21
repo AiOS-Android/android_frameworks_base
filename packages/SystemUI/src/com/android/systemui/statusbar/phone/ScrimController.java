@@ -151,7 +151,7 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
      * The default scrim under the shade and dialogs.
      * This should not be lower than 0.54, otherwise we won't pass GAR.
      */
-    public static final float BUSY_SCRIM_ALPHA = 1f;
+    public static final float BUSY_SCRIM_ALPHA = 0.72f;
 
     public static float mCustomScrimAlpha = 1f;
 
@@ -967,6 +967,11 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
     }
 
     private void updateScrimColor(View scrim, float alpha, int tint) {
+        if ((scrim == mScrimBehind || scrim == mNotificationsScrim)
+                && (mState == ScrimState.UNLOCKED || mState == ScrimState.SHADE_LOCKED)
+                && alpha > 0.65f) {
+            alpha = 0.65f;
+        }
         alpha = Math.max(0, Math.min(1.0f, alpha));
         if (scrim instanceof ScrimView) {
             ScrimView scrimView = (ScrimView) scrim;
@@ -1233,12 +1238,14 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
         int surfaceBackground = Utils.getColorAttr(mScrimBehind.getContext(),
                 com.android.internal.R.attr.colorSurfaceHeader).getDefaultColor();
         int accent = Utils.getColorAccent(mScrimBehind.getContext()).getDefaultColor();
-        mColors.setMainColor(background);
+        int tintedBackground = ColorUtils.blendARGB(background, accent, 0.24f);
+        int tintedSurface = ColorUtils.blendARGB(surfaceBackground, accent, 0.28f);
+        mColors.setMainColor(tintedBackground);
         mColors.setSecondaryColor(accent);
         mColors.setSupportsDarkText(
                 ColorUtils.calculateContrast(mColors.getMainColor(), Color.WHITE) > 4.5);
 
-        mBehindColors.setMainColor(surfaceBackground);
+        mBehindColors.setMainColor(tintedSurface);
         mBehindColors.setSecondaryColor(accent);
         mBehindColors.setSupportsDarkText(
                 ColorUtils.calculateContrast(mBehindColors.getMainColor(), Color.WHITE) > 4.5);

@@ -203,6 +203,8 @@ import com.android.systemui.statusbar.NotificationShadeWindowController;
 import com.android.systemui.statusbar.NotificationShelfController;
 import com.android.systemui.statusbar.NotificationViewHierarchyManager;
 import com.android.systemui.statusbar.OperatorNameViewController;
+import android.animation.ValueAnimator;
+import com.android.systemui.animation.Interpolators;
 import com.android.systemui.statusbar.PowerButtonReveal;
 import com.android.systemui.statusbar.PulseExpansionHandler;
 import com.android.systemui.statusbar.StatusBarState;
@@ -517,6 +519,7 @@ public class StatusBar extends SystemUI implements
     private LightRevealScrim mLightRevealScrim;
     private WiredChargingRippleController mChargingRippleAnimationController;
     private PowerButtonReveal mPowerButtonReveal;
+    private ValueAnimator mAiosPowerRevealAnimator;
 
     private final Object mQueueLock = new Object();
 
@@ -3669,7 +3672,20 @@ public class StatusBar extends SystemUI implements
 
         if (wakingUpFromPowerButton || sleepingFromPowerButton) {
             mLightRevealScrim.setRevealEffect(mPowerButtonReveal);
-            mLightRevealScrim.setRevealAmount(1f - mStatusBarStateController.getDozeAmount());
+            if (wakingUpFromPowerButton && !mDozeParameters.getAlwaysOn()) {
+                if (mAiosPowerRevealAnimator != null) {
+                    mAiosPowerRevealAnimator.cancel();
+                }
+                mLightRevealScrim.setRevealAmount(0f);
+                mAiosPowerRevealAnimator = ValueAnimator.ofFloat(0f, 1f);
+                mAiosPowerRevealAnimator.setDuration(450);
+                mAiosPowerRevealAnimator.setInterpolator(Interpolators.LINEAR);
+                mAiosPowerRevealAnimator.addUpdateListener(anim ->
+                        mLightRevealScrim.setRevealAmount((float) anim.getAnimatedValue()));
+                mAiosPowerRevealAnimator.start();
+            } else {
+                mLightRevealScrim.setRevealAmount(1f - mStatusBarStateController.getDozeAmount());
+            }
         } else if (!wakingUp || !(mLightRevealScrim.getRevealEffect() instanceof CircleReveal)) {
             // If we're going to sleep, but it's not from the power button, use the default reveal.
             // If we're waking up, only use the default reveal if the biometric controller didn't
@@ -3805,6 +3821,16 @@ public class StatusBar extends SystemUI implements
     final WakefulnessLifecycle.Observer mWakefulnessObserver = new WakefulnessLifecycle.Observer() {
         @Override
         public void onFinishedGoingToSleep() {
+            // aios_prearm_reveal: keep LightRevealScrim opaque black while asleep so wake never flashes 1 frame
+            if (mLightRevealScrim != null) {
+                if (mAiosPowerRevealAnimator != null && mAiosPowerRevealAnimator.isRunning()) {
+                    mAiosPowerRevealAnimator.cancel();
+                }
+                if (mPowerButtonReveal != null) {
+                    mLightRevealScrim.setRevealEffect(mPowerButtonReveal);
+                }
+                mLightRevealScrim.setRevealAmount(0.0f);
+            }
             mNotificationPanelViewController.onAffordanceLaunchEnded();
             releaseGestureWakeLock();
             mLaunchCameraWhenFinishedWaking = false;
@@ -4756,6 +4782,9 @@ public class StatusBar extends SystemUI implements
 
                 @Override
                 public void onDozeAmountChanged(float linear, float eased) {
+                    if (mAiosPowerRevealAnimator != null && mAiosPowerRevealAnimator.isRunning()) {
+                        return;
+                    }
                     if (mFeatureFlags.useNewLockscreenAnimations()
                             && !(mLightRevealScrim.getRevealEffect() instanceof CircleReveal)
                             && !mBiometricUnlockController.isWakeAndUnlock()) {

@@ -732,7 +732,20 @@ public class NotificationStackScrollLayout extends ViewGroup implements Dumpable
             View child = getChildAt(i);
             if (child instanceof ActivatableNotificationView) {
                 ((ActivatableNotificationView) child).updateBackgroundColors();
+                if (child instanceof ExpandableNotificationRow) {
+                    NotificationChildrenContainer childrenContainer =
+                            ((ExpandableNotificationRow) child).getChildrenContainer();
+                    if (childrenContainer != null) {
+                        for (ExpandableNotificationRow subChild :
+                                childrenContainer.getAttachedChildren()) {
+                            subChild.updateBackgroundColors();
+                        }
+                    }
+                }
             }
+        }
+        if (mShelf != null) {
+            mShelf.updateBackgroundColors();
         }
     }
 
@@ -2251,8 +2264,16 @@ public class NotificationStackScrollLayout extends ViewGroup implements Dumpable
             if (expandableView.getVisibility() != View.GONE
                     && !expandableView.hasNoContentHeight() && !footerViewOnLockScreen) {
 
-                boolean limitReached = maxDisplayedNotifications != -1
-                        && numShownNotifs >= maxDisplayedNotifications;
+                boolean aiosFoldAll = mAmbientState.isOnKeyguard()
+                        && mAmbientState.isAiosFoldAllKeyguardNotifs()
+                        && !mAmbientState.isDozing();
+                boolean limitReached;
+                if (aiosFoldAll) {
+                    limitReached = (expandableView instanceof ExpandableNotificationRow);
+                } else {
+                    limitReached = maxDisplayedNotifications != -1
+                            && numShownNotifs >= maxDisplayedNotifications;
+                }
                 final float viewHeight;
                 if (limitReached) {
                     viewHeight = mShelf.getIntrinsicHeight();

@@ -65,6 +65,7 @@ class NotificationShadeDepthController @Inject constructor(
     dumpManager: DumpManager
 ) : PanelExpansionListener, Dumpable {
     companion object {
+        @JvmField var sAiosInstance: NotificationShadeDepthController? = null
         private const val WAKE_UP_ANIMATION_ENABLED = false
         private const val VELOCITY_SCALE = 100f
         private const val MAX_VELOCITY = 3000f
@@ -214,6 +215,14 @@ class NotificationShadeDepthController @Inject constructor(
 
         val opaque = scrimsVisible && !blursDisabledForAppLaunch
         Trace.traceCounter(Trace.TRACE_TAG_APP, "shade_blur_radius", blur)
+        val aiosProgress = com.android.systemui.statusbar.phone.NotificationPanelViewController.sAiosMediaProgress.coerceIn(0f, 1f)
+        if (blurUtils.supportsBlursOnWindows()
+                && statusBarStateController.state == StatusBarState.KEYGUARD
+                && aiosProgress > 0.001f
+                && !com.android.systemui.statusbar.phone.NotificationPanelViewController.sAiosCenteredMediaLayoutSuppressed) {
+            val lockFade = shadeExpansion.coerceIn(0f, 1f) * (1f - transitionToFullShadeProgress).coerceIn(0f, 1f) * aiosProgress
+            blur = kotlin.math.max(blur, blurUtils.blurRadiusOfRatio(0.75f * lockFade).toInt())
+        }
         blurUtils.applyBlur(blurRoot?.viewRootImpl ?: root.viewRootImpl, blur, opaque)
         lastAppliedBlur = blur
         wallpaperController.setNotificationShadeZoom(zoomOut)
@@ -285,6 +294,7 @@ class NotificationShadeDepthController @Inject constructor(
     }
 
     init {
+        sAiosInstance = this
         dumpManager.registerDumpable(javaClass.name, this)
         if (WAKE_UP_ANIMATION_ENABLED) {
             keyguardStateController.addCallback(keyguardStateCallback)
@@ -406,6 +416,10 @@ class NotificationShadeDepthController @Inject constructor(
         shadeAnimation.setStartVelocity(velocity)
         shadeAnimation.animateTo(blurUtils.blurRadiusOfRatio(targetBlurNormalized).toInt())
     }
+
+    fun aiosScheduleUpdate() { scheduleUpdate(null) }
+
+    fun aiosSupportsBlur(): Boolean = blurUtils.supportsBlursOnWindows()
 
     private fun scheduleUpdate(viewToBlur: View? = null) {
         if (updateScheduled) {
